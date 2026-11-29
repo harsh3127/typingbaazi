@@ -1,8 +1,9 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback } from 'react'
-import { FaRedo, FaBolt } from 'react-icons/fa'
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
+import { FaRedo, FaBolt, FaKeyboard } from 'react-icons/fa'
 import { FiCheck } from 'react-icons/fi'
+import { SCRIPT_MAPS, SCRIPT_LABELS, type ScriptKey } from '@/lib/hindi-mappings'
 
 const SAMPLES = {
   en: {
@@ -17,8 +18,23 @@ const SAMPLES = {
 
 type Lang = keyof typeof SAMPLES
 
+// Keyboard layout rows for on-screen keyboard
+const KB_ROWS = [
+  ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
+  ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
+  ['z', 'x', 'c', 'v', 'b', 'n', 'm'],
+]
+
+// Shifted variants for keys that need Shift (for Hindi mappings)
+const SHIFT_VARIANTS: Record<string, string> = {
+  'q': 'Q', 'w': 'W', 'e': 'E', 'r': 'R', 't': 'T', 'y': 'Y', 'u': 'U', 'i': 'I', 'o': 'O', 'p': 'P',
+  'a': 'A', 's': 'S', 'd': 'D', 'f': 'F', 'g': 'G', 'h': 'H', 'j': 'J', 'k': 'K', 'l': 'L',
+  'z': 'Z', 'x': 'X', 'c': 'C', 'v': 'V', 'b': 'B', 'n': 'N', 'm': 'M',
+}
+
 export default function TypingSimulator() {
   const [lang, setLang] = useState<Lang>('en')
+  const [script, setScript] = useState<ScriptKey>('inscript')
   const [typed, setTyped] = useState('')
   const [startTime, setStartTime] = useState<number | null>(null)
   const [finished, setFinished] = useState(false)
@@ -27,15 +43,16 @@ export default function TypingSimulator() {
 
   const target = SAMPLES[lang].text
   const isHindi = lang === 'hi'
+  const keyMap = useMemo(() => SCRIPT_MAPS[script], [script])
 
-  // Reset on language change
+  // Reset on language/script change
   useEffect(() => {
     setTyped('')
     setStartTime(null)
     setFinished(false)
     setLiveElapsed(0)
     inputRef.current?.focus()
-  }, [lang])
+  }, [lang, script])
 
   // Live timer
   useEffect(() => {
@@ -46,20 +63,78 @@ export default function TypingSimulator() {
     return () => clearInterval(id)
   }, [startTime, finished])
 
+  // Append a char (used by both keyboard input and on-screen mouse clicks)
+  const appendChar = useCallback((char: string) => {
+    if (finished) return
+    setTyped(prev => {
+      if (prev.length >= target.length) return prev
+      if (startTime === null) setStartTime(Date.now())
+      const newVal = prev + char
+      if (newVal.length === target.length) setFinished(true)
+      return newVal
+    })
+  }, [finished, target.length, startTime])
+
+  // Backspace
+  const backspace = useCallback(() => {
+    if (finished) return
+    setTyped(prev => prev.slice(0, -1))
+  }, [finished])
+
+  // Physical keyboard handler
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (finished) return
+
+    if (e.key === 'Backspace') {
+      e.preventDefault()
+      backspace()
+      return
+    }
+    if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock', 'Tab', 'Escape'].includes(e.key)) return
+
+    if (e.key === ' ') {
+      e.preventDefault()
+      appendChar(' ')
+      return
+    }
+
+    if (isHindi) {
+      // Try direct key, then try Shift variant
+      let mapped = keyMap[e.key] || keyMap[SHIFT_VARIANTS[e.key]]
+      if (!mapped) { e.preventDefault(); return }
+      e.preventDefault()
+      appendChar(mapped)
+    }
+    // English mode: normal onChange handles it
+  }
+
+  // Normal change handler (English mode)
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    if (isHindi) { e.preventDefault(); return }
     const value = e.target.value
     if (value.length > target.length) return
-
-    if (startTime === null && value.length > 0) {
-      setStartTime(Date.now())
-    }
+    if (startTime === null && value.length > 0) setStartTime(Date.now())
     setTyped(value)
+    if (value.length === target.length) setFinished(true)
+  }
 
-    if (value.length === target.length) {
-      setFinished(true)
+  // On-screen keyboard click
+  const handleVirtualKey = (key: string) => {
+    if (finished) return
+    inputRef.current?.focus()
+
+    if (key === ' ') { appendChar(' '); return }
+
+    if (isHindi) {
+      // Try normal key, then Shift variant
+      const mapped = keyMap[key] || keyMap[SHIFT_VARIANTS[key]]
+      if (mapped) appendChar(mapped)
+    } else {
+      appendChar(key)
     }
   }
 
+  // Stats
   const correctChars = typed.split('').filter((c, i) => c === target[i]).length
   const totalTyped = typed.length
   const errors = totalTyped - correctChars
@@ -79,13 +154,12 @@ export default function TypingSimulator() {
     inputRef.current?.focus()
   }, [])
 
-  const keyboardRows = [
-    ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
-    ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l'],
-    ['z', 'x', 'c', 'v', 'b', 'n', 'm'],
-  ]
-  const activeKey =
-    typed.length > 0 ? typed[typed.length - 1].toLowerCase() : ''
+  const activeKey = typed.length > 0 ? typed[typed.length - 1].toLowerCase() : ''
+
+  // For Hindi keyboard display: show English key + mapped Hindi char
+  const getHindiLabel = (key: string): string => {
+    return keyMap[key] || keyMap[SHIFT_VARIANTS[key]] || ''
+  }
 
   return (
     <section className="relative bg-background border-t border-border overflow-hidden">
@@ -97,33 +171,27 @@ export default function TypingSimulator() {
         <div className="text-center mb-10">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-surface border border-border shadow-sm mb-4">
             <FaBolt className="text-accent-500" size={12} />
-            <span className="text-xs font-semibold text-text-muted">
-              Live Typing Simulator
-            </span>
+            <span className="text-xs font-semibold text-text-muted">Live Typing Simulator</span>
           </div>
           <h2 className="text-3xl sm:text-4xl font-extrabold text-text-primary">
-            Abhi try karo —{' '}
-            <span className="text-brand-600">bina login ke</span>
+            Abhi try karo — <span className="text-brand-600">bina login ke</span>
           </h2>
           <p className="mt-3 text-text-muted max-w-lg mx-auto">
-            Neeche apni language chuno aur type karna shuru karo. Live speed aur
-            accuracy dekho.
+            Neeche apni language chuno aur type karna shuru karo. Live speed aur accuracy dekho.
           </p>
         </div>
 
         {/* Card */}
         <div className="bg-surface border border-border rounded-3xl shadow-xl shadow-slate-900/5 overflow-hidden">
           {/* Toolbar */}
-          <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3 border-b border-border bg-background">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3 border-b border-border bg-background">
             <div className="flex items-center gap-1 p-1 rounded-xl bg-surface border border-border">
               {(Object.keys(SAMPLES) as Lang[]).map((key) => (
                 <button
                   key={key}
                   onClick={() => setLang(key)}
                   className={`px-4 py-1.5 rounded-lg text-sm font-semibold transition-all ${
-                    lang === key
-                      ? 'bg-brand-600 text-white shadow-sm'
-                      : 'text-text-muted hover:text-brand-600'
+                    lang === key ? 'bg-brand-600 text-white shadow-sm' : 'text-text-muted hover:text-brand-600'
                   }`}
                 >
                   {SAMPLES[key].label}
@@ -131,49 +199,48 @@ export default function TypingSimulator() {
               ))}
             </div>
 
-            <button
-              onClick={reset}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold text-text-primary bg-surface border border-border hover:border-brand-600 hover:text-brand-600 transition-colors"
-            >
-              <FaRedo size={13} /> Reset
-            </button>
+            <div className="flex items-center gap-2">
+              {isHindi && (
+                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-surface border border-border">
+                  <FaKeyboard size={11} className="text-text-muted" />
+                  <select
+                    value={script}
+                    onChange={(e) => setScript(e.target.value as ScriptKey)}
+                    className="bg-transparent text-xs font-semibold text-text-primary outline-none cursor-pointer"
+                  >
+                    {(Object.keys(SCRIPT_LABELS) as ScriptKey[]).map((s) => (
+                      <option key={s} value={s}>{SCRIPT_LABELS[s]}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <button
+                onClick={reset}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-sm font-semibold text-text-primary bg-surface border border-border hover:border-brand-600 hover:text-brand-600 transition-colors"
+              >
+                <FaRedo size={13} /> Reset
+              </button>
+            </div>
           </div>
 
           {/* Stats */}
           <div className="grid grid-cols-3 divide-x divide-border border-b border-border bg-surface">
             <Stat label="Speed" value={`${Math.round(wpm)}`} unit="WPM" accent />
             <Stat label="Accuracy" value={`${Math.round(accuracy)}`} unit="%" />
-            <Stat
-              label="Errors"
-              value={`${errors}`}
-              unit=""
-              danger={errors > 0}
-            />
+            <Stat label="Errors" value={`${errors}`} unit="" danger={errors > 0} />
           </div>
 
           {/* Typing area */}
           <div className="relative p-4 sm:p-8 min-h-[180px]">
-            <div
-              className={`text-lg sm:text-xl leading-relaxed tracking-wide select-none ${
-                isHindi ? 'font-devanagari' : 'font-mono'
-              }`}
-            >
+            <div className={`text-lg sm:text-xl leading-relaxed tracking-wide select-none ${isHindi ? 'font-devanagari' : 'font-mono'}`}>
               {target.split('').map((char, i) => {
                 let cls = 'text-text-muted/60'
                 if (i < typed.length) {
-                  cls =
-                    typed[i] === char
-                      ? 'text-brand-600'
-                      : 'text-red-500 bg-red-50 rounded-sm'
+                  cls = typed[i] === char ? 'text-brand-600' : 'text-red-500 bg-red-50 rounded-sm'
                 } else if (i === typed.length) {
-                  cls =
-                    'text-text-primary border-b-2 border-accent-500 animate-pulse'
+                  cls = 'text-text-primary border-b-2 border-accent-500 animate-pulse'
                 }
-                return (
-                  <span key={i} className={cls}>
-                    {char}
-                  </span>
-                )
+                return <span key={i} className={cls}>{char}</span>
               })}
             </div>
 
@@ -181,12 +248,14 @@ export default function TypingSimulator() {
               ref={inputRef}
               value={typed}
               onChange={handleChange}
+              onKeyDown={isHindi ? handleKeyDown : undefined}
               onPaste={(e) => e.preventDefault()}
               onDrop={(e) => e.preventDefault()}
               className="absolute inset-0 w-full h-full opacity-0 cursor-text resize-none p-4 sm:p-8"
               autoFocus
               spellCheck={false}
               aria-label="Typing input"
+              readOnly={isHindi}
             />
 
             {finished && (
@@ -194,9 +263,7 @@ export default function TypingSimulator() {
                 <div className="w-14 h-14 rounded-full bg-brand-600/10 flex items-center justify-center mb-3">
                   <FiCheck className="text-brand-600" size={28} />
                 </div>
-                <h3 className="text-xl font-bold text-text-primary">
-                  Shabaash! Test complete
-                </h3>
+                <h3 className="text-xl font-bold text-text-primary">Shabaash! Test complete</h3>
                 <p className="text-text-muted mt-1">
                   {Math.round(wpm)} WPM · {Math.round(accuracy)}% accuracy
                 </p>
@@ -210,59 +277,76 @@ export default function TypingSimulator() {
             )}
           </div>
 
-          {/* Virtual keyboard */}
-          {!isHindi && (
-            <div className="px-4 sm:px-8 pb-6">
-              <div className="flex flex-col items-center gap-1.5">
-                {keyboardRows.map((row, ri) => (
-                  <div key={ri} className="flex gap-1.5">
-                    {row.map((key) => (
-                      <div
+          {/* On-Screen Keyboard */}
+          <div className="px-4 sm:px-8 pb-6">
+            <div className="flex flex-col items-center gap-1.5">
+              {KB_ROWS.map((row, ri) => (
+                <div key={ri} className="flex gap-1.5 flex-wrap justify-center">
+                  {row.map((key) => {
+                    const hindiLabel = isHindi ? getHindiLabel(key) : ''
+                    const isActive = activeKey === key
+                    return (
+                      <button
                         key={key}
-                        className={`w-7 h-8 sm:w-9 sm:h-10 rounded-md flex items-center justify-center text-xs sm:text-sm font-semibold uppercase transition-all ${
-                          activeKey === key
-                            ? 'bg-brand-600 text-white scale-110 shadow-md shadow-brand-600/30'
-                            : 'bg-background border border-border text-text-muted'
-                        }`}
+                        onClick={() => handleVirtualKey(key)}
+                        disabled={finished}
+                        title={isHindi ? `${key.toUpperCase()} → ${hindiLabel}` : key.toUpperCase()}
+                        className={`group relative flex flex-col items-center justify-center rounded-md font-semibold uppercase transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed
+                          ${isHindi ? 'w-11 h-12 sm:w-12 sm:h-14' : 'w-8 h-9 sm:w-10 sm:h-11'}
+                          ${isActive
+                            ? 'bg-brand-600 text-white scale-110 shadow-lg shadow-brand-600/40 -translate-y-0.5'
+                            : 'bg-background border border-border text-text-muted hover:bg-brand-50 hover:border-brand-600 hover:text-brand-700 hover:-translate-y-0.5 hover:shadow-md hover:shadow-brand-600/10 active:scale-95 active:translate-y-0'
+                          }`}
                       >
-                        {key}
-                      </div>
-                    ))}
-                  </div>
-                ))}
-                <div
-                  className={`w-40 sm:w-56 h-8 sm:h-9 rounded-md flex items-center justify-center text-xs font-semibold transition-all ${
-                    activeKey === ' '
-                      ? 'bg-brand-600 text-white'
-                      : 'bg-background border border-border text-text-muted'
-                  }`}
+                        {isHindi ? (
+                          <>
+                            <span className="text-[9px] leading-none opacity-50 group-hover:opacity-70">{key.toUpperCase()}</span>
+                            <span className={`text-sm sm:text-base leading-tight mt-0.5 ${isActive ? 'text-white' : 'text-text-primary group-hover:text-brand-700'} font-devanagari`}>
+                              {hindiLabel || '—'}
+                            </span>
+                          </>
+                        ) : (
+                          <span className="text-xs sm:text-sm">{key}</span>
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              ))}
+              {/* Space bar row */}
+              <div className="flex gap-1.5 mt-1">
+                <button
+                  onClick={() => handleVirtualKey(' ')}
+                  disabled={finished}
+                  className={`h-10 sm:h-11 px-8 rounded-md flex items-center justify-center text-xs font-semibold transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed
+                    ${activeKey === ' '
+                      ? 'bg-brand-600 text-white scale-105 shadow-lg shadow-brand-600/40'
+                      : 'bg-background border border-border text-text-muted hover:bg-brand-50 hover:border-brand-600 hover:text-brand-700 hover:-translate-y-0.5 hover:shadow-md hover:shadow-brand-600/10 active:scale-95 active:translate-y-0'
+                    }`}
                 >
                   space
-                </div>
+                </button>
+                <button
+                  onClick={backspace}
+                  disabled={finished || typed.length === 0}
+                  className="h-10 sm:h-11 px-4 rounded-md flex items-center justify-center text-xs font-semibold bg-background border border-border text-text-muted hover:bg-red-50 hover:border-red-400 hover:text-red-600 hover:-translate-y-0.5 hover:shadow-md hover:shadow-red-500/10 active:scale-95 active:translate-y-0 transition-all duration-150 disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  ⌫ Back
+                </button>
               </div>
             </div>
-          )}
 
-          {isHindi && (
-            <div className="px-6 pb-6 text-center">
-              <p className="text-xs text-text-muted">
-                Hindi typing ke liye apna Devanagari keyboard layout ya input
-                method use karo.
+            {isHindi && (
+              <p className="mt-4 text-center text-[11px] text-text-muted">
+                <strong>{SCRIPT_LABELS[script]}</strong> · Keyboard ya mouse se type karo. Upar wale chhote letter physical key hain, neeche wala Devanagari output.
               </p>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         <p className="mt-6 text-center text-sm text-text-muted">
-          Ye sirf demo hai. Real exam-style tests, results aur progress tracking
-          ke liye{' '}
-          <a
-            href="/signup"
-            className="text-brand-600 font-semibold hover:underline"
-          >
-            free account banao
-          </a>
-          .
+          Ye sirf demo hai. Real exam-style tests, results aur progress tracking ke liye{' '}
+          <a href="/signup" className="text-brand-600 font-semibold hover:underline">free account banao</a>.
         </p>
       </div>
     </section>
@@ -270,11 +354,7 @@ export default function TypingSimulator() {
 }
 
 function Stat({
-  label,
-  value,
-  unit,
-  accent,
-  danger,
+  label, value, unit, accent, danger,
 }: {
   label: string
   value: string
@@ -284,22 +364,12 @@ function Stat({
 }) {
   return (
     <div className="py-4 px-3 text-center">
-      <div className="text-xs font-medium text-text-muted uppercase tracking-wider">
-        {label}
-      </div>
-      <div
-        className={`mt-1 text-2xl sm:text-3xl font-extrabold tabular-nums ${
-          danger
-            ? 'text-red-500'
-            : accent
-            ? 'text-brand-600'
-            : 'text-text-primary'
-        }`}
-      >
+      <div className="text-xs font-medium text-text-muted uppercase tracking-wider">{label}</div>
+      <div className={`mt-1 text-2xl sm:text-3xl font-extrabold tabular-nums ${
+        danger ? 'text-red-500' : accent ? 'text-brand-600' : 'text-text-primary'
+      }`}>
         {value}
-        {unit && (
-          <span className="text-sm font-semibold ml-1 opacity-70">{unit}</span>
-        )}
+        {unit && <span className="text-sm font-semibold ml-1 opacity-70">{unit}</span>}
       </div>
     </div>
   )
